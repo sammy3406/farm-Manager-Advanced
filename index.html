@@ -1,0 +1,204 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Farm Manager Advanced</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f3;color:#24372b;font-family:Arial,sans-serif}
+header{background:#176b43;color:white;padding:18px;display:flex;justify-content:space-between;align-items:center}
+button{background:#176b43;color:white;border:0;padding:10px 14px;border-radius:6px;cursor:pointer;margin:3px}
+input,select{padding:11px;border:1px solid #ccd8ce;border-radius:6px;width:100%;margin:5px 0 12px}
+main{max-width:1400px;margin:auto;padding:18px}
+nav{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:15px}
+nav button{background:#dceade;color:#176b43}nav button.active{background:#176b43;color:white}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.card{background:white;padding:16px;border-radius:10px;margin-bottom:13px;box-shadow:0 2px 7px #0000000b}
+.card strong{font-size:23px;display:block;margin-top:9px}
+.content{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:15px}
+form{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+label{font-size:13px;font-weight:bold}
+.wide{grid-column:1/-1}
+table{border-collapse:collapse;width:100%;font-size:13px}
+td,th{padding:10px 6px;border-bottom:1px solid #ddd;text-align:left}
+th{background:#edf4ee}
+.table{overflow-x:auto}
+.green{color:#16834b}.red{color:#c0392b}
+.muted{color:#778078;font-size:12px}
+#suggestions{font-size:12px;color:#176b43}
+@media(max-width:800px){.content{grid-template-columns:1fr}.grid{grid-template-columns:1fr 1fr}}
+@media(max-width:480px){form{grid-template-columns:1fr}.wide{grid-column:auto}header h2{font-size:17px}}
+</style>
+</head>
+<body>
+<header>
+ <h2>🚜 Farm Manager Advanced</h2>
+ <button onclick="language=language==='en'?'hi':'en';render()">हिन्दी / English</button>
+</header>
+<main>
+<div class="grid">
+ <div class="card">Total income<strong class="green" id="income">₹0</strong></div>
+ <div class="card">Total expenses<strong class="red" id="expenses">₹0</strong></div>
+ <div class="card">Labour pending<strong id="pending">₹0</strong></div>
+ <div class="card">Net balance<strong id="net">₹0</strong></div>
+</div>
+<div class="content">
+<section>
+<nav id="nav"></nav>
+<div id="view"></div>
+</section>
+<aside>
+ <div class="card">
+ <h3>Farm accounts / खेत का हिसाब</h3>
+ <p>Income: <b id="si">₹0</b></p>
+ <p>Expenses: <b id="se">₹0</b></p>
+ <p>Labour pending: <b id="sp">₹0</b></p>
+ <hr><h3 id="sn">₹0</h3>
+ <p class="muted">Live balance</p>
+ </div>
+ <div class="card">
+ <h3>Backup / बैकअप</h3>
+ <button onclick="backup()">Download backup</button>
+ <button onclick="document.getElementById('restore').click()">Restore backup</button>
+ <input id="restore" type="file" hidden accept=".json" onchange="restore(event)">
+ <button onclick="csv()">Export CSV</button>
+ </div>
+</aside>
+</div>
+</main>
+<script>
+let language='en',page='dashboard',editing=null;
+let db=JSON.parse(localStorage.getItem('farm2')||'{"workers":[],"entries":[]}');
+const labels={
+en:['Dashboard','Labour','Income','Expenses','Workers','Reports'],
+hi:['डैशबोर्ड','मजदूर','आमदनी','खर्च','मजदूर सूची','रिपोर्ट']
+};
+const $=id=>document.getElementById(id);
+const money=n=>'₹'+Number(n||0).toLocaleString('en-IN',{maximumFractionDigits:2});
+const id=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function persist(){localStorage.setItem('farm2',JSON.stringify(db));render()}
+function totals(){
+ const e=db.entries;
+ const income=e.filter(x=>x.type==='income').reduce((a,x)=>a+x.amount,0);
+ const other=e.filter(x=>x.type==='expense'||x.type==='payment'||x.type==='advance').reduce((a,x)=>a+x.amount,0);
+ const wages=e.filter(x=>x.type==='wage').reduce((a,x)=>a+x.amount,0);
+ const paid=e.filter(x=>x.type==='payment'||x.type==='advance').reduce((a,x)=>a+x.amount,0);
+ return {income,expense:other,wages,paid,pending:Math.max(0,wages-paid),net:income-other};
+}
+function render(){
+ let z=totals();
+ $('income').textContent=money(z.income);
+ $('expenses').textContent=money(z.expense);
+ $('pending').textContent=money(z.pending);
+ $('net').textContent=money(z.net);
+ $('si').textContent=money(z.income);$('se').textContent=money(z.expense);
+ $('sp').textContent=money(z.pending);$('sn').textContent='Net: '+money(z.net);
+ $('nav').innerHTML=labels[language].map((n,i)=>`<button class="${page===['dashboard','labour','income','expenses','workers','reports'][i]?'active':''}" onclick="page='${['dashboard','labour','income','expenses','workers','reports'][i]}';editing=null;render()">${n}</button>`).join('');
+ if(page==='dashboard')dashboard();
+ if(page==='labour')labour();
+ if(page==='income')incomeForm();
+ if(page==='expenses')expenseForm();
+ if(page==='workers')workers();
+ if(page==='reports')reports();
+}
+function dashboard(){
+ $('view').innerHTML=`<div class="card"><h2>Farm Dashboard / खेत का डैशबोर्ड</h2>
+ <p>Total sales: ${money(totals().income)}</p>
+ <p>Total cash expenses: ${money(totals().expense)}</p>
+ <p>Labour pending: ${money(totals().pending)}</p>
+ <p>Net cash balance: <b>${money(totals().net)}</b></p>
+ </div><div class="card"><h3>Recent entries</h3>${table(db.entries.slice().reverse().slice(0,10))}</div>`;
+}
+function input(label,key,value='',type='text',wide=false){
+ return `<div class="${wide?'wide':''}"><label>${label}</label><input id="f_${key}" type="${type}" value="${esc(value)}"></div>`;
+}
+function suggestion(key,label,values){
+ return `<div><label>${label}</label><input id="f_${key}" list="list_${key}"><datalist id="list_${key}">${[...new Set(values.filter(Boolean))].map(x=>`<option value="${esc(x)}">`).join('')}</datalist></div>`;
+}
+function select(label,key,options,value){
+ return `<div><label>${label}</label><select id="f_${key}">${options.map(x=>`<option ${x===value?'selected':''}>${esc(x)}</option>`).join('')}</select></div>`;
+}
+function form(title,fields){
+ let old=db.entries.find(x=>x.id===editing);
+ $('view').innerHTML=`<div class="card"><h2>${title}</h2><form id="entryForm">${fields(old)}
+ </form><button onclick="saveEntry()">${editing?'Update / अपडेट':'Save / सेव करें'}</button>
+ <button onclick="editing=null;render()">Clear</button></div>
+ <div class="card"><h3>Search records / रिकॉर्ड खोजें</h3>
+ <input placeholder="Search..." oninput="search(this.value)">
+ <div id="records">${table(db.entries.filter(x=>page==='labour'?['wage','advance','payment'].includes(x.type):x.type===(page==='income'?'income':'expense')))}</div></div>`;
+}
+function labour(){
+ form('Labour account / मजदूर खाता',old=>`
+ ${select('Labourer / मजदूर','worker',db.workers.map(x=>x.name),old?.worker)}
+ ${select('Entry type / प्रकार','type',['wage','advance','payment'],old?.type||'wage')}
+ ${input('Date / तारीख','date',old?.date||new Date().toISOString().slice(0,10),'date')}
+ ${suggestion('purpose','Purpose / काम',db.entries.map(x=>x.purpose||''))}
+ ${input('Amount ₹ / राशि','amount',old?.amount||'','number')}
+ ${input('Notes / नोट','notes',old?.notes||'')}
+ `);
+}
+function incomeForm(){
+ form('Farm income / आमदनी',old=>`
+ ${input('Date / तारीख','date',old?.date||new Date().toISOString().slice(0,10),'date')}
+ ${suggestion('crop','Crop / फसल',db.entries.map(x=>x.crop||''))}
+ ${suggestion('purpose','Product / सामान',db.entries.map(x=>x.purpose||''))}
+ ${suggestion('buyer','Buyer / खरीदार',db.entries.map(x=>x.buyer||''))}
+ ${input('Quantity / मात्रा','qty',old?.qty||'','number')}
+ ${input('Rate / भाव ₹','rate',old?.rate||'','number')}
+ ${input('Total amount ₹','amount',old?.amount||'','number')}
+ `);
+}
+function expenseForm(){
+ form('Farm expenses / खेत का खर्च',old=>`
+ ${input('Date / तारीख','date',old?.date||new Date().toISOString().slice(0,10),'date')}
+ ${select('Category / श्रेणी','category',['Diesel','Tractor','Seeds','Fertiliser','Pesticides','Other'],old?.category||'Diesel')}
+ ${suggestion('purpose','Purpose / विवरण',db.entries.map(x=>x.purpose||''))}
+ ${suggestion('crop','Crop / फसल',db.entries.map(x=>x.crop||''))}
+ ${input('Amount ₹ / राशि','amount',old?.amount||'','number')}
+ `);
+}
+function val(k){return $('f_'+k)?.value.trim()||''}
+function saveEntry(){
+ let old=db.entries.find(x=>x.id===editing);
+ let amount=Number(val('amount'));
+ if(!val('date')||!Number.isFinite(amount)||amount<=0){alert('Enter a valid date and amount');return}
+ let x={id:editing||id(),date:val('date'),amount,notes:val('notes'),type:page==='labour'?val('type'):page==='income'?'income':'expense'};
+ if(page==='labour'){x.worker=val('worker');x.purpose=val('purpose');if(!x.worker){alert('Please add a labourer first');return}}
+ if(page==='income'){x.crop=val('crop');x.purpose=val('purpose');x.buyer=val('buyer');x.qty=Number(val('qty'))||0;x.rate=Number(val('rate'))||0}
+ if(page==='expenses'){x.crop=val('crop');x.purpose=val('purpose');x.category=val('category')}
+ if(old)db.entries=db.entries.map(a=>a.id===editing?x:a);else db.entries.push(x);
+ editing=null;persist();
+}
+function workers(){
+ $('view').innerHTML=`<div class="card"><h2>Labourers / मजदूर</h2>
+ <label>Name / नाम</label><input id="workerName">
+ <button onclick="addWorker()">Add worker / मजदूर जोड़ें</button>
+ <div class="table">${workerTable()}</div></div>`;
+}
+function workerTable(){
+ return `<table><tr><th>Name</th><th>Wages</th><th>Paid</th><th>Pending</th></tr>${db.workers.map(w=>{
+ let a=db.entries.filter(x=>x.worker===w.name);
+ let wage=a.filter(x=>x.type==='wage').reduce((s,x)=>s+x.amount,0);
+ let paid=a.filter(x=>['advance','payment'].includes(x.type)).reduce((s,x)=>s+x.amount,0);
+ return `<tr><td>${esc(w.name)}</td><td>${money(wage)}</td><td>${money(paid)}</td><td>${money(wage-paid)}</td></tr>`;
+ }).join('')}</table>`;
+}
+function addWorker(){let n=$('workerName').value.trim();if(!n)return;if(db.workers.some(x=>x.name.toLowerCase()===n.toLowerCase())){alert('Already exists');return}db.workers.push({id:id(),name:n});persist()}
+function table(rows){
+ if(!rows.length)return '<p>No records yet / अभी रिकॉर्ड नहीं हैं</p>';
+ return `<div class="table"><table><tr><th>Date</th><th>Type</th><th>Name / Crop</th><th>Purpose</th><th>Amount</th><th>Actions</th></tr>${rows.map(x=>`<tr><td>${esc(x.date)}</td><td>${esc(x.type)}</td><td>${esc(x.worker||x.crop||x.buyer||'')}</td><td>${esc(x.purpose||x.category||'')}</td><td>${money(x.amount)}</td><td><button onclick="editEntry('${x.id}')">Edit</button><button onclick="removeEntry('${x.id}')">Delete</button></td></tr>`).join('')}</table></div>`;
+}
+function editEntry(i){editing=i;let x=db.entries.find(a=>a.id===i);page=['wage','advance','payment'].includes(x.type)?'labour':x.type;render()}
+function removeEntry(i){if(confirm('Delete this entry?')){db.entries=db.entries.filter(x=>x.id!==i);persist()}}
+function search(q){let rows=db.entries.filter(x=>JSON.stringify(x).toLowerCase().includes(q.toLowerCase()));$('records').innerHTML=table(rows)}
+function reports(){$('view').innerHTML=`<div class="card"><h2>All accounts / सभी खाते</h2>${table(db.entries)}</div>`}
+function backup(){download(JSON.stringify(db,null,2),'Farm_Manager_Backup.json','application/json')}
+function restore(e){let r=new FileReader();r.onload=()=>{try{let d=JSON.parse(r.result);if(!Array.isArray(d.entries)||!Array.isArray(d.workers))throw 0;if(confirm('Replace all current records?')){db=d;persist()}}catch{alert('Invalid backup')}};r.readAsText(e.target.files[0])}
+function csv(){let rows=[['Date','Type','Worker','Purpose','Crop','Amount'],...db.entries.map(x=>[x.date,x.type,x.worker||'',x.purpose||'',x.crop||'',x.amount])];download(rows.map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\n'),'Farm_Manager.csv','text/csv')}
+function download(data,name,type){let a=document.createElement('a'),u=URL.createObjectURL(new Blob([data],{type}));a.href=u;a.download=name;a.click();URL.revokeObjectURL(u)}
+render();
+</script>
+</body>
+</html>
